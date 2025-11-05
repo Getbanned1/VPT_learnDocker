@@ -1,0 +1,356 @@
+
+services:
+  # 1. Кластер RabbitMQ (3 узла)
+  rabbitmq-node1:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_ERLANG_COOKIE: "mycookie"
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+      RABBITMQ_NODE_PORT: ${RABBITMQ_PORT}
+    ports:
+      - "5672:5672"
+      - "8080:8080"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data1:/var/lib/rabbitmq/mnesia
+    networks:
+      - app-network
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G
+
+  # rabbitmq-node2:
+  #   image: rabbitmq:3-management
+  #   depends_on:
+  #     - rabbitmq-node1
+  #   environment:
+  #     RABBITMQ_ERLANG_COOKIE: "mycookie"
+  #     RABBITMQ_DEFAULT_USER: user
+  #     RABBITMQ_DEFAULT_PASS: pass
+  #     RABBITMQ_NODE_PORT: 5672
+  #     RABBITMQ_CLUSTER_NODE: ${RABBITMQ_NODE}
+  #   command: bash -c "rabbitmq-server"
+  #   networks:
+  #     - app-network
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 4G
+  #       reservations:
+  #         memory: 2G
+
+  # rabbitmq-node3:
+  #   image: rabbitmq:3-management
+  #   depends_on:
+  #     - rabbitmq-node1
+  #     - rabbitmq-node2
+  #   environment:
+  #     RABBITMQ_ERLANG_COOKIE: "mycookie"
+  #     RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+  #     RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+  #     RABBITMQ_NODE_PORT: ${RABBITMQ_PORT}
+  #     RABBITMQ_CLUSTER_NODE: ${RABBITMQ_NODE}
+  #   command: bash -c "rabbitmq-server"
+  #   networks:
+  #     - app-network
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 4G
+  #       reservations:
+  #         memory: 2G
+
+  # 2. PostgreSQL (база данных)
+  # postgres:
+  #   image: postgres:14
+  #   ports:
+  #     - "5432:5432"
+  #   environment:
+  #     POSTGRES_USER: postgres
+  #     POSTGRES_PASSWORD: yourpassword
+  #     POSTGRES_DB: postgres
+  #   volumes:
+  #     - postgres-data:/var/lib/postgresql/data
+  #   networks:
+  #     - app-network
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 2G
+
+  # 3. Supabase Function (обработчик запросов)
+  supabase:
+    build: ./supabase/functions/queue
+    depends_on:
+      - rabbitmq-node1
+    environment:
+      - RABBITMQ_USER= ${RABBITMQ_USER}
+      - RABBITMQ_PASS= ${RABBITMQ_PASS}
+      - RABBITMQ_HOST= localhost
+      - SUPABASE_URL= ${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY= ${SUPABASE_SERVICE_ROLE_KEY}
+    networks:
+      - app-network
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8000:8000"  # Пробрасываем порт для доступа извне
+
+  # 3. Worker-ноды (C#) - масштабирование
+  worker:
+    build: ./worker
+    depends_on:
+       - rabbitmq-node1
+      #  - rabbitmq-node3
+      #- supabase
+    environment:
+      - RABBITMQ_HOST=localhost
+      - SUPABASE_URL= ${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY= ${SUPABASE_SERVICE_ROLE_KEY}
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - app-network
+    volumes:
+      - task-volume:/code
+    deploy:
+      replicas: 2  # Увеличено количество реплик
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+    command: ["dotnet", "worker.dll", "--parallel", "5"]  # Обработка 5 задач параллельно
+
+  # 4. Универсальный Sandbox (Alpine Linux)
+  c-sandbox:
+    build: sandbox/c-sandbox
+
+    command: ["sleep", "infinity"]  # Режим ожидания
+
+  csharp-sandbox:
+    build: sandbox/csharp-sandbox
+
+    command: ["sleep", "infinity"]
+
+  python-sandbox:
+    build: sandbox/python-sandbox
+
+    command: ["sleep", "infinity"]
+
+  java-sandbox:
+    build: sandbox/java-sandbox
+
+    command: ["sleep", "infinity"]
+
+  # # 6. Кэш Redis для ускорения запросов
+  # redis:
+  #   image: redis:alpine
+  #   networks:
+  #     - app-network
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 512M
+
+  # # 7. Prometheus + Grafana для мониторинга
+  # prometheus:
+  #   image: prom/prometheus
+  #   ports:
+  #     - "9090:9090"
+  #   volumes:
+  #     - ./prometheus.yml:/etc/prometheus/prometheus.yml
+  #   networks:
+  #     - app-network
+
+  # grafana:
+  #   image: grafana/grafana
+  #   depends_on:
+  #     - prometheus
+  #   ports:
+  #     - "3000:3000"
+  #   networks:
+  #     - app-network
+
+networks:
+  app-network:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: "br-optimized"
+
+volumes:
+  task-volume:
+  rabbitmq_data1:
+  rabbitmq_data2:
+  rabbitmq_data3:
+  postgres-data: 
+
+# services:
+#   # 1. Кластер RabbitMQ (3 узла)
+#   rabbitmq-node1:
+#     image: rabbitmq:3-management
+#     environment:
+#       RABBITMQ_ERLANG_COOKIE: "mycookie"
+#       RABBITMQ_DEFAULT_USER: user
+#       RABBITMQ_DEFAULT_PASS: pass
+#       RABBITMQ_NODE_PORT: 5672
+#     ports:
+#       - "5672:5672"
+#       - "15672:15672"
+#     volumes:
+#       - rabbitmq_data1:/var/lib/rabbitmq/mnesia
+#     networks:
+#       - app-network
+#     deploy:
+#       resources:
+#         limits:
+#           memory: 4G
+#         reservations:
+#           memory: 2G
+
+#   rabbitmq-node2:
+#     image: rabbitmq:3-management
+#     depends_on:
+#       - rabbitmq-node1
+#     environment:
+#       RABBITMQ_ERLANG_COOKIE: "mycookie"
+#       RABBITMQ_DEFAULT_USER: user
+#       RABBITMQ_DEFAULT_PASS: pass
+#       RABBITMQ_NODE_PORT: 5672
+#       RABBITMQ_CLUSTER_NODE: ${RABBITMQ_NODE}
+#     command: bash -c "rabbitmq-server"
+#     networks:
+#       - app-network
+#     deploy:
+#       resources:
+#         limits:
+#           memory: 4G
+#         reservations:
+#           memory: 2G
+
+#   rabbitmq-node3:
+#     image: rabbitmq:3-management
+#     depends_on:
+#       - rabbitmq-node1
+#       - rabbitmq-node2
+#     environment:
+#       RABBITMQ_ERLANG_COOKIE: "mycookie"
+#       RABBITMQ_DEFAULT_USER: user
+#       RABBITMQ_DEFAULT_PASS: pass
+#       RABBITMQ_NODE_PORT: 5672
+#       RABBITMQ_CLUSTER_NODE: ${RABBITMQ_NODE}
+#     command: bash -c "rabbitmq-server"
+#     networks:
+#       - app-network
+#     deploy:
+#       resources:
+#         limits:
+#           memory: 4G
+#         reservations:
+#           memory: 2G
+
+#   # 2. Supabase (локальный сервер)
+#   supabase:
+#     image: supabase/supabase:latest
+#     ports:
+#       - "5432:5432"
+#       - "8000:8000"
+#     environment:
+#       POSTGRES_PASSWORD: your_password
+#     networks:
+#       - app-network
+#     deploy:
+#       resources:
+#         limits:
+#           memory: 2G
+
+#   # 3. Worker-ноды (C#) - масштабирование
+#   worker:
+#     build: ./worker
+#     depends_on:
+#       - rabbitmq-node1
+#       - rabbitmq-node2
+#       - rabbitmq-node3
+#       - supabase
+#     environment:
+#       - RABBITMQ_HOST=rabbitmq-node1
+#       - SUPABASE_URL=http://supabase:8000
+#       - ASPNETCORE_ENVIRONMENT=Production
+#     networks:
+#       - app-network
+#     deploy:
+#       replicas: 8  # Увеличено количество реплик
+#       resources:
+#         limits:
+#           memory: 1G
+#           cpus: '1.0'
+#         reservations:
+#           memory: 512M
+#           cpus: '0.5'
+#     command: ["dotnet", "Worker.dll", "--parallel", "5"]  # Обработка 5 задач параллельно
+
+#   # 4. Универсальный Sandbox (Alpine Linux)
+#   sandbox:
+#     build: 
+#       context: ./sandbox
+#       dockerfile: Dockerfile.optimized  # Используем оптимизированный Dockerfile
+#     read_only: true
+#     cap_drop:
+#       - NET_RAW
+#       - NET_ADMIN
+#     network_mode: "none"
+#     deploy:
+#       resources:
+#         limits:
+#           memory: 1G
+#           cpus: '0.5'
+#         reservations:
+#           memory: 512M
+#           cpus: '0.25'
+#     # 5. Предварительно запущенные контейнеры (пул)
+#     command: ["sleep", "infinity"]  # Контейнеры в режиме ожидания
+
+#   # 6. Кэш Redis для ускорения запросов
+#   redis:
+#     image: redis:alpine
+#     networks:
+#       - app-network
+#     deploy:
+#       resources:
+#         limits:
+#           memory: 512M
+
+#   # 7. Prometheus + Grafana для мониторинга
+#   prometheus:
+#     image: prom/prometheus
+#     ports:
+#       - "9090:9090"
+#     volumes:
+#       - ./prometheus.yml:/etc/prometheus/prometheus.yml
+#     networks:
+#       - app-network
+
+#   grafana:
+#     image: grafana/grafana
+#     depends_on:
+#       - prometheus
+#     ports:
+#       - "3000:3000"
+#     networks:
+#       - app-network
+
+# networks:
+#   app-network:
+#     driver: bridge
+#     driver_opts:
+#       com.docker.network.bridge.name: "br-optimized"
+
+# volumes:
+#   rabbitmq_data1:
+#   rabbitmq_data2:
+#   rabbitmq_data3:
